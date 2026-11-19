@@ -7,6 +7,7 @@
 
 import { expect, type Page, type BrowserContext } from '@playwright/test';
 import { test } from '@playwright/test';
+import { SutAvailabilityHelper } from '../../utils/helpers/SutAvailabilityHelper';
 
 export interface CapturedDialog {
     type:    string;
@@ -15,11 +16,25 @@ export interface CapturedDialog {
 
 export class DeeplinkSteps {
 
+    // ─── Companion-object–style constants ──────────────────────────────────────
+    // Same pattern used by ProfileSteps / CheckoutSteps / OnboardingSteps —
+    // retry knobs live in one place rather than inline in method bodies.
+    private static readonly DEEPLINK_GOTO_ATTEMPTS      = 4;
+    private static readonly DEEPLINK_GOTO_BACKOFF_MS    = 1_500;
+
     constructor(private readonly page: Page) {}
 
     async directDeeplink(path: string): Promise<void> {
         await test.step(`Direct deeplink to ${path}`, async () => {
-            await this.page.goto(path);
+            // Route through the challenge-aware helper so a Cloudflare or
+            // "queue full" interstitial on the deeplink target triggers
+            // backoff + retry instead of a misleading downstream "element
+            // not found" on the expected PDP selector.
+            await SutAvailabilityHelper.gotoWithChallengeRetry(this.page, path, {
+                attempts: DeeplinkSteps.DEEPLINK_GOTO_ATTEMPTS,
+                initialBackoffMs: DeeplinkSteps.DEEPLINK_GOTO_BACKOFF_MS,
+                label: `DeeplinkSteps.directDeeplink → ${path}`,
+            });
         });
     }
 

@@ -7,6 +7,7 @@
 
 import { expect, type Page, type Locator } from '@playwright/test';
 import { test } from '@playwright/test';
+import { SutAvailabilityHelper } from '../../utils/helpers/SutAvailabilityHelper';
 
 export class NavBarSteps {
 
@@ -32,6 +33,13 @@ export class NavBarSteps {
 
     async verifyAnonymousNavItems(): Promise<void> {
         await test.step('Verify nav bar for anonymous user', async () => {
+            // Pre-flight: the hosting page (usually /) can be served as the
+            // "queue full" interstitial — which has no .navbar-nav at all.
+            // Reload past it so the assertion reports "nav items missing"
+            // only when the nav is genuinely broken.
+            await SutAvailabilityHelper.recoverIfInterstitial(this.page, {
+                label: 'NavBarSteps.verifyAnonymousNavItems pre-flight',
+            });
             await expect(this.homeLink).toBeVisible();
             await expect(this.productsLink).toBeVisible();
             await expect(this.cartLink).toBeVisible();
@@ -42,6 +50,9 @@ export class NavBarSteps {
 
     async verifyAuthenticatedNavItems(): Promise<void> {
         await test.step('Verify nav bar for authenticated user', async () => {
+            await SutAvailabilityHelper.recoverIfInterstitial(this.page, {
+                label: 'NavBarSteps.verifyAuthenticatedNavItems pre-flight',
+            });
             await expect(this.logoutLink).toBeVisible();
             await expect(this.deleteAccount).toBeVisible();
             await expect(this.signupLoginLink).toBeHidden();

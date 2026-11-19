@@ -9,8 +9,15 @@
 
 import { expect, type Page, type Locator } from '@playwright/test';
 import { test } from '@playwright/test';
+import { SutAvailabilityHelper } from '../../utils/helpers/SutAvailabilityHelper';
 
 export class LoginSteps {
+
+    // ─── Companion-object–style constants ──────────────────────────────────────
+    // Same pattern used by ProfileSteps / CheckoutSteps / OnboardingSteps /
+    // DeeplinkSteps — retry knobs live in one place.
+    private static readonly LOGIN_GOTO_ATTEMPTS         = 4;
+    private static readonly LOGIN_GOTO_BACKOFF_MS       = 1_500;
 
     // ── Locators (= private val withId(R.id.xxx) in reference) ────────────────────
     private readonly loginEmailInput: Locator;
@@ -39,7 +46,15 @@ export class LoginSteps {
 
     async open(): Promise<void> {
         await test.step('Open login page', async () => {
-            await this.page.goto('/login');
+            // Route through the challenge-aware helper so a Cloudflare or
+            // "queue full" interstitial on /login triggers backoff + retry
+            // instead of a misleading "login-email not visible" downstream.
+            await SutAvailabilityHelper.gotoWithChallengeRetry(this.page, '/login', {
+                attempts: LoginSteps.LOGIN_GOTO_ATTEMPTS,
+                initialBackoffMs: LoginSteps.LOGIN_GOTO_BACKOFF_MS,
+                waitForSelector: '[data-qa="login-email"]',
+                label: 'LoginSteps.open → /login',
+            });
         });
     }
 
