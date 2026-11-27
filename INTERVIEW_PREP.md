@@ -12,6 +12,7 @@
 1. [Framework Architecture](#part-1--framework-architecture)
 2. [All Playwright Concepts (definition + where we use it)](#part-2--all-playwright-concepts)
 3. [CI Pipeline Deep-Dive](#part-3--ci-pipeline-deep-dive)
+4. [Nightly Run Walkthrough & Live Q&A](#part-4--nightly-run-walkthrough--live-qa)
 
 ---
 
@@ -1292,6 +1293,376 @@ npm run allure:generate && npm run allure:open
 
 ---
 
+# PART 4 — Nightly Run Walkthrough & Live Q&A
+
+> This section is a Q&A log built by walking through a real nightly run
+> (`runs/45413417209`, workflow #21, head `e07405c`) end-to-end. Every
+> answer is grounded in actual logs, actual line numbers, and actual
+> Playwright `--list` output — nothing invented. Study these if you want
+> to speak confidently about the live behaviour of the nightly, not just
+> the theory.
+
+---
+
+## 4.1  How many P2 tests execute in the nightly?
+
+**Starting number: 20 P2 test entries per browser/locale project** (confirmed
+by `npx playwright test --grep @P2 --list --project=<proj>`).
+
+| Type | Count | What it is |
+|---|---:|---|
+| Real, executable P2 tests | **10** | Real scenarios that run and assert |
+| `test.fixme` placeholders | **9** | Empty stubs — collected by Playwright but skipped at runtime |
+| `tests/auth.setup.ts` | **1** | Login + save storageState; tagged `@P2` so `--grep @P2` matches it |
+| **Subtotal per project** | **20** | |
+
+Multiply by the matrix:
+
+- **3 projects** (`chromium-en-US`, `webkit-en-US`, `chromium-fr-FR`)
+- **4 shards per project** (`--shard=1/4 … 4/4`)
+- = **12 parallel GitHub Actions jobs**
+
+End-to-end nightly totals (what you see in the logs):
+
+| Metric | Value |
+|---|---:|
+| Playwright per-shard `Running N tests` sum across all 12 shards | **69** |
+| Of those, real P2 content executions | **30** (10 × 3) |
+| Of those, fixme placeholders (skipped) | **27** (9 × 3) |
+| Of those, auth.setup runs (1 per shard, re-runs because sharding = separate processes) | **12** (4 shards × 3 projects) |
+
+## 4.2  The 10 real P2 tests + the 9 fixme placeholders
+
+### The 10 that actually assert something
+
+| # | File | Test name |
+|---|---|---|
+| 1 | `src/testSteps/profile/P2ProfileTests.spec.ts` | `P2 \| PROFILE \| Logout flow redirects to /login` |
+| 2 | `src/testSteps/shopHome/P2ShopHomeTests.spec.ts` | `P2 \| HOME \| Hero carousel matches visual baseline` |
+| 3 | `src/testSteps/productDetail/P2ProductDetailTests.spec.ts` | `P2 \| PDP \| Gridwall hover reveals "View Product" overlay and navigates` |
+| 4 | `src/testSteps/search/P2SearchTests.spec.ts` | `P2 \| SEARCH \| Keyword "dress" returns matching results` |
+| 5 | `src/testSteps/search/P2SearchTests.spec.ts` | `P2 \| SEARCH \| Keyword "top" returns matching results` |
+| 6 | `src/testSteps/search/P2SearchTests.spec.ts` | `P2 \| SEARCH \| Keyword "jeans" returns matching results` |
+| 7 | `tests/api/response-stub.spec.ts` | `P2 \| NET \| /api/productsList can be stubbed to return a canned payload` |
+| 8 | `tests/api/response-stub.spec.ts` | `P2 \| NET \| page.waitForRequest asserts the AUT calls expected endpoint` |
+| 9 | `tests/clock.spec.ts` | `P2 \| CLOCK \| Install clock → Date.now reads the frozen moment` |
+| 10 | `tests/clock.spec.ts` | `P2 \| CLOCK \| fastForward advances the frozen clock instantly` |
+
+**Gotcha:** `P2SearchTests.spec.ts` only contains one `test(...)` call, but
+it lives inside a `for` loop over `TestData.searchQueries()` (3 entries:
+`dress`, `top`, `jeans`). Playwright materialises that into 3 runtime
+tests — hence 1 test() call → 3 runtime entries.
+
+### The 9 `test.fixme` placeholders
+
+All on **line 8** of their respective files, shape `test.fixme('TODO — add P2 scenarios for X', async () => {});`:
+
+| # | File | Line | Placeholder |
+|---|---|---:|---|
+| 1 | `src/testSteps/checkout/P2CheckoutTests.spec.ts` | 8 | Checkout |
+| 2 | `src/testSteps/deeplinking/P2DeeplinkTests.spec.ts` | 8 | Deeplink |
+| 3 | `src/testSteps/favorites/P2FavoritesTests.spec.ts` | 8 | Favorites |
+| 4 | `src/testSteps/memberHome/P2MemberHomeTests.spec.ts` | 8 | MemberHome |
+| 5 | `src/testSteps/navigation/P2NavigationTests.spec.ts` | 8 | Navigation |
+| 6 | `src/testSteps/onboarding/P2OnboardingTests.spec.ts` | 8 | Onboarding |
+| 7 | `src/testSteps/preReceipt/P2PreReceiptTests.spec.ts` | 8 | PreReceipt |
+| 8 | `src/testSteps/settings/P2SettingsTests.spec.ts` | 8 | Settings |
+| 9 | `src/testSteps/userLocaleConfiguration/P2LocaleConfigTests.spec.ts` | 8 | LocaleConfig |
+
+**Why they show up as "skipped" and not "failed":** `test.fixme(...)` tells
+Playwright *"collect this test, report it, but do not execute the body."*
+Because the `describe` is tagged `{ tag: ['@P2', '@regression'] }`,
+`--grep @P2` still matches them — so they count in the per-shard
+"Running N tests" number but surface in the report with the ⏭ icon.
+
+## 4.3  Per-shard test distribution — which tests land on which shard
+
+Playwright discovers tests in alphabetical order by file path and splits
+them into 4 equal slices with `--shard=n/4`. The distribution is
+**identical across all 3 projects** (same test files, just different
+browser/locale). On every shard the `[setup]` login dependency also
+runs — which is why each shard's actual execution count is `content + 1`.
+
+| Shard | Content tests (10 real + 9 fixme, split 4 ways) | + setup | Total | Real | Fixme |
+|---|---|---:|---:|---:|---:|
+| **1/4** | Checkout (fx), Deeplink (fx), Favorites (fx), MemberHome (fx), Navigation (fx), Onboarding (fx), PreReceipt (fx), PDP hover, Profile logout, Search "dress" | +1 | **11** | 3 | 7 |
+| **2/4** | Search "top", Search "jeans", Settings (fx), Shop Home hero, LocaleConfig (fx) | +1 | **6** | 3 | 2 |
+| **3/4** | Network productsList stub, Network waitForRequest | +1 | **3** | 2 | 0 |
+| **4/4** | Clock install/Date.now, Clock fastForward | +1 | **3** | 2 | 0 |
+| **Per-project** | | | **23** | **10** | **9** |
+
+Multiply by 3 projects → **69 test executions** in the full nightly matrix.
+
+## 4.4  What does "12 shards run in parallel on GitHub-hosted runners" mean?
+
+Three ideas packed in that one sentence:
+
+1. **12 shards** — the `nightly.yml` matrix expands `project [3] × shard [4]` into **12 independent GitHub Actions jobs**, each invoking `npx playwright test --grep @P2 --project=<p> --shard=<n>/4`. Playwright's `--shard=n/4` splits the discovered test list into 4 roughly-equal pieces per project and this job runs only its slice.
+2. **GitHub-hosted runners** — every job starts `runs-on: ubuntu-latest`. For each of the 12 jobs GitHub spins up a **brand-new, isolated Ubuntu VM** from their shared runner pool. Not self-hosted; not shared; fresh each time.
+3. **In parallel** — all 12 VMs are started at the same time. They don't know about each other. The regression stage finishes when the **slowest** shard finishes — not the sum.
+
+### The timing payoff (from run #21)
+
+| Metric | Value | What it means |
+|---|---:|---|
+| Sum of each shard job's individual runtime | **985 s ≈ 16 m 25 s** | Serial cost if 1 machine ran everything |
+| Longest single shard job | **112 s** | The pole that drives parallel wall-clock |
+| Merge-reports job (after all shards) | ~20 s | Stitches blob reports → HTML |
+| Matrix startup overhead | ~20 s | GitHub spinning up 12 VMs |
+| **Total workflow wall-clock** (API `run_started_at` → `updated_at`) | **150 s ≈ 2 m 30 s** | What you actually wait for |
+
+That's a **~6.5× speedup** from parallelism alone.
+
+## 4.5  Is this parallel execution? Yes — and it happens on two layers
+
+Parallelism exists at **two levels** in the nightly:
+
+| Layer | Who controls it | How many | Where configured |
+|---|---|---:|---|
+| **Job-level** (matrix) | GitHub Actions | **12** (3 projects × 4 shards) | `.github/workflows/nightly.yml` |
+| **Test-level** (workers) | Playwright itself | **4 workers per job** | `playwright.config.ts` → `workers: process.env.CI ? 4 : undefined` |
+| **Combined concurrency** | both | **up to 48 tests executing simultaneously** | — |
+
+You can see layer 2 on every shard log:
+
+```
+Running 11 tests using 4 workers, shard 1 of 4
+```
+
+The "**4 workers**" line is Playwright running 4 tests at a time inside
+one VM, independently of the fact that 11 other VMs are also running.
+
+## 4.6  How do I extract the logs from a specific workflow run?
+
+Public repo so the API responds for metadata without auth, but the
+**logs endpoint requires authentication**.
+
+### Preferred — `gh` CLI
+```bash
+gh auth login -h github.com
+
+REPO=jmalli-sdet/playwright-demo-framework
+RUN=45413417209
+
+gh run view "$RUN" --repo "$REPO" --log > full.log                      # all logs → one text file
+gh run view "$RUN" --repo "$REPO" --log-failed > failed.log             # only red steps
+gh api "/repos/$REPO/actions/runs/$RUN/logs" > logs.zip                 # per-job zip
+unzip -d logs/ logs.zip
+gh run download "$RUN" --repo "$REPO" --dir ./artifacts                 # blob/allure/html/traceability
+```
+
+### Shortcut — PAT via env var (no keyring change)
+```bash
+export GH_TOKEN=ghp_xxx
+gh run view "$RUN" --repo "$REPO" --log > full.log
+```
+
+### GUI fallback
+Open the run → **⋯** menu → **Download log archive** (same zip as the API endpoint).
+
+## 4.7  Reading pass/fail/flaky from real log output
+
+Each shard log ends with Playwright's `github` reporter footer, e.g.:
+
+```
+  7 skipped
+  4 passed (16.9s)
+[DocumentationReporter] 11 tests recorded ({"✅ passed":4,"⏭ skipped":7})
+```
+
+### Run #21 — per-shard breakdown (all 12 jobs, parsed from the logs)
+
+| Shard job | Disc | Pass | Fail | Skip | Flaky | Playwright time | Job wall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| chromium-en-US · 1/4 | 11 | 4 | 0 | 7 | 0 | 16.9 s | 112 s |
+| chromium-en-US · 2/4 | 6 | 3 | 0 | 2 | 1 | 32.0 s | 73 s |
+| chromium-en-US · 3/4 | 3 | 3 | 0 | 0 | 0 | 9.7 s | 77 s |
+| chromium-en-US · 4/4 | 3 | 3 | 0 | 0 | 0 | 10.3 s | 97 s |
+| webkit-en-US · 1/4 | 11 | 3 | 0 | 7 | 1 | 60.0 s | 112 s |
+| webkit-en-US · 2/4 | 6 | 3 | 0 | 2 | 1 | 18.9 s | 60 s |
+| webkit-en-US · 3/4 | 3 | 3 | 0 | 0 | 0 | 16.6 s | 62 s |
+| webkit-en-US · 4/4 | 3 | 3 | 0 | 0 | 0 | 15.5 s | 62 s |
+| chromium-fr-FR · 1/4 | 11 | 3 | 0 | 7 | 1 | 29.3 s | 74 s |
+| chromium-fr-FR · 2/4 | 6 | 4 | 0 | 2 | 0 | 11.5 s | 82 s |
+| chromium-fr-FR · 3/4 | 3 | 3 | 0 | 0 | 0 | 10.1 s | 83 s |
+| chromium-fr-FR · 4/4 | 3 | 2 | 0 | 0 | 1 | 32.9 s | 92 s |
+| **TOTAL** | **69** | **37** | **0** | **27** | **5** | **263.7 s** | **985 s** |
+
+### Reconciling the two "passed" numbers you'll see
+
+- Playwright's per-shard footer reports **37 clean passes + 5 flaky** (flaky = failed on first attempt, passed on retry).
+- The merged `DocumentationReporter` on the `merge` job reports `74 tests recorded ({"✅ passed":42,"⏭ skipped":27,"❌ failed":5})`. That's **37 + 5 flaky-that-passed = 42 passed**, and the "5 failed" entries are the first-attempt failures of the 5 flakies (each retry attempt is counted separately).
+
+### The 5 flakies from run #21 (passed on retry — not real bugs, but watchlist)
+
+| Shard | Test |
+|---|---|
+| webkit-en-US · 1/4 | `P2 \| PROFILE \| Logout flow redirects to /login` — `banner.toBeVisible` timed out once at `ProfileSteps.ts:74` |
+| webkit-en-US · 2/4 | `P2 \| SEARCH \| Keyword "jeans" returns matching results` |
+| chromium-en-US · 2/4 | `[setup] authenticate as P1 user and persist storageState` (Cloudflare interstitial) |
+| chromium-fr-FR · 1/4 | `P2 \| PDP \| Gridwall hover reveals "View Product" overlay and navigates` |
+| chromium-fr-FR · 4/4 | `[setup] authenticate as P1 user and persist storageState` (Cloudflare interstitial) |
+
+The two `[setup]` flakies are the "One moment, please…" Cloudflare
+interstitial that `auth.setup.ts`'s `MAX_LOGIN_ATTEMPTS = 3` loop is
+designed to absorb — and did.
+
+## 4.8  `chromium-en-US` vs `webkit-en-US` — what's the difference?
+
+The project name is `<browser-engine>-<locale>`:
+
+| Project | Browser engine | Locale | Timezone |
+|---|---|---|---|
+| `chromium-en-US` | Chromium (Chrome/Edge/Opera/Brave/Arc) | `en-US` | `America/New_York` |
+| `webkit-en-US` | WebKit (Safari + every browser on iOS/iPadOS) | `en-US` | `America/New_York` |
+| `chromium-fr-FR` | Chromium | `fr-FR` | `Europe/Paris` |
+
+The **only** difference between `chromium-en-US` and `webkit-en-US` is
+the browser engine — same locale, same timezone, same tests.
+
+### Why run both when they test "the same thing"?
+
+Chromium and WebKit are **two completely independent codebases** maintained
+by different companies (Google vs Apple):
+
+| Area | Why it matters in tests |
+|---|---|
+| CSS rendering | WebKit renders some CSS differently — a `toHaveScreenshot` baseline looks different per engine (hence the per-project PNGs under `*.spec.ts-snapshots/`) |
+| JS APIs | Chromium often ships new APIs months before WebKit; code can work in Chrome and fail in Safari |
+| Event timing | Click/focus/hover event ordering differs — selectors "stable" in Chromium can flake in WebKit (exactly what run #21 showed on the Profile logout) |
+| Network stack | TLS, cookies, service workers all behave slightly differently |
+| Performance | WebKit's test time on the same shard: **60 s** vs chromium's **16.9 s** — Safari's automation harness is just slower |
+
+### Real-user coverage split
+
+| Project | Represents |
+|---|---|
+| `chromium-en-US` | ~65 % of desktop users (Chrome/Edge/Opera/Brave/Arc) in US-English |
+| `webkit-en-US` | ~20 % of users — Safari on macOS + every browser on iOS (Apple forces WebKit on iOS even for "Chrome" app) |
+| `chromium-fr-FR` | French-speaking users — covers i18n axis (currency, date, strings, timezone-sensitive UI) |
+
+The 3-project matrix gives coverage along **two axes**: browser engine
+(`chromium` vs `webkit`) × locale (`en-US` vs `fr-FR`). Adding a
+`webkit-fr-FR` or `chromium-de-DE` would be a logical extension, but 3
+is a solid cost/coverage trade-off.
+
+## 4.9  What does Docker contribute to the GitHub Actions run?
+
+**Nothing.** Zero. None of the 5 workflow files in `.github/workflows/`
+reference Docker, Dockerfile, container, or `docker compose` (`rg -i
+'docker|container|image:|services:' .github/workflows/*.yml` → no
+matches).
+
+### What Docker *is* used for in this repo — a developer-convenience tool
+
+Three files form the Docker layer:
+
+| File | Purpose |
+|---|---|
+| `Dockerfile` | Builds `playwright-demo-framework:local` based on `mcr.microsoft.com/playwright:v1.49.0-jammy` (official Microsoft image with Ubuntu + Node + all 3 browsers baked in) |
+| `docker-compose.yml` | 3 services (`tests`, `report`, `headed`) over the same image |
+| `.dockerignore` | Keeps `node_modules`, `reports`, `.auth`, `.git`, etc. out of the build context |
+
+The three `docker compose` services, in plain English:
+
+| Service | In one sentence | When to reach for it |
+|---|---|---|
+| `tests` | Run the Playwright suite headless inside a container; results mounted back to the host via `./reports` + `./test-results` | New contributor, or reproducing a CI failure on your laptop with identical browsers |
+| `report` | Serve the HTML report at `http://localhost:9323` | Share a report with a teammate who doesn't have Node installed |
+| `headed` | Run headed via X11 forwarding (needs XQuartz on macOS) | Visual debugging without installing browsers locally |
+
+### The three ways to run the suite, side by side
+
+| Mode | Command | Where it runs | Node/browsers install | Who uses it |
+|---|---|---|---|---|
+| Native local | `npm test` | Your laptop | You installed them | Day-to-day dev |
+| Docker local | `npm run docker:test` | Container on your laptop | Baked into image | New contributor / clean repro |
+| CI (GitHub Actions) | cron / `workflow_dispatch` | Fresh GitHub-hosted Ubuntu VM | `npx playwright install` step each run | Automated nightly (no human) |
+
+All three use the **same tests**, same `--grep @P2`, same reporters.
+Only the runtime environment differs — and only the first two touch
+Docker.
+
+### Why CI deliberately does NOT use Docker
+
+| Concern | Native VM (what we do) | Docker-in-Actions (what we don't) |
+|---|---|---|
+| Startup time | ~15 s (checkout + setup-node + `npm ci` with cache) | ~45–90 s extra for `docker pull` / `docker build` |
+| Browser cache | `actions/cache@v4` keyed on `package-lock.json` — hits across runs | Needs a registry push/pull or rebuilds each run |
+| Blob reports upload | Direct from runner to `actions/upload-artifact@v4` | Needs volume mount gymnastics |
+| Debug a red run | SSH / tmate into runner | Shell into a container inside the runner |
+
+### Indirect CI value even though CI doesn't run Docker
+
+Dockerfile pins `FROM mcr.microsoft.com/playwright:v1.49.0-jammy`;
+`package.json` pins `@playwright/test@^1.49.0`. Keeping these two in
+lockstep means **a test that passes locally in Docker will pass in CI**
+because both environments have the same Chromium/WebKit versions that
+ship with Playwright 1.49. When you bump Playwright, bump both lines
+together.
+
+## 4.10  Why are Node.js and npm required for Playwright?
+
+Playwright is **a Node.js library**, and your tests are TypeScript
+files — neither can execute without the Node runtime and the npm
+package manager that fetched Playwright onto your disk in the first
+place.
+
+### The kitchen analogy
+
+| Thing | Cooking role | Playwright role |
+|---|---|---|
+| **Node.js** | The stove — supplies heat to cook with | The runtime that actually *executes* JavaScript/TypeScript |
+| **npm** | The grocery store — brings ingredients to your pantry | The package manager that downloads Playwright and all its helpers into `node_modules/` |
+| **Playwright library** | The recipe book | A reusable library that knows how to drive browsers |
+| **Your `*.spec.ts` files** | The dishes you cook | The actual test scenarios |
+
+### Why Node specifically
+
+JavaScript originally only ran inside browsers. Node.js is what lets it
+run outside a browser — on your laptop, in a CI VM, inside a container.
+Because Playwright chose Node as its runtime, running Playwright means
+running Node. (Playwright also has a Python flavour; this repo is the
+Node/TypeScript one.)
+
+### Why npm specifically
+
+Your test framework isn't just Playwright. It uses:
+
+```
+"devDependencies": {
+    "@playwright/test":       "^1.49.0",   // core
+    "@axe-core/playwright":   "^4.14.0",   // accessibility
+    "@faker-js/faker":        "^9.3.0",    // fake test data
+    "allure-playwright":      "^3.14.0",   // Allure reporter
+    "dotenv":                 "^16.4.7",   // .env support
+    "typescript":             "^5.6.3",    // transpile .ts → .js
+    "@types/node":            "^22.10.1"   // Node type definitions
+}
+```
+
+`npm ci` reads `package.json`, fetches those 7 (plus ~400 transitive)
+packages, and drops them into `node_modules/`. Without that step there
+is literally no Playwright binary on disk for `npx playwright test` to
+invoke.
+
+### Where this chain lives in `.github/workflows/nightly.yml`
+
+Three steps appear before any test runs:
+
+```
+- uses: actions/checkout@v4          # clone the repo onto the fresh VM
+- uses: actions/setup-node@v4        # install Node 20 (the stove)
+  with: { node-version: 20, cache: npm }
+- run: npm ci                        # restore the grocery list to node_modules/
+- run: npx playwright install        # install the browser binaries Playwright drives
+- run: npx playwright test …         # finally — run the suite
+```
+
+Remove either Node or npm and the whole chain falls apart at step 2 or 3.
+
+---
+
 ## Appendix — the 60-second "tell me about your project" script
 
 > *"I built a Playwright + TypeScript framework whose structure mirrors
@@ -1315,3 +1686,9 @@ That's your 60-second opener. Everything else in this doc is your backup.
 
 *Last updated: Evening 4 — 46 tests across 15 feature areas, 4 CI
 workflows, 54+ Playwright concepts covered.*
+
+*Addendum — Part 4 (Nightly Run Walkthrough & Live Q&A): added from a
+live code-walkthrough session using nightly run #21 (`45413417209`,
+head `e07405c`) as the reference run. Covers P2 test inventory, shard
+distribution, log extraction, flaky analysis, browser-engine coverage,
+Docker's role, and the Node/npm runtime chain.*
