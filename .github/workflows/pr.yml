@@ -79,6 +79,16 @@ jobs:
           path: test-results/
           retention-days: 7
 
+      # Per-shard JSON for the optional Qase reporter run on PRs.
+      - name: Upload Playwright JSON (per-shard)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-json-${{ matrix.shard }}
+          path: reports/results.json
+          retention-days: 7
+          if-no-files-found: warn
+
   merge:
     name: Merge reports
     if: always()
@@ -105,11 +115,26 @@ jobs:
         run: npx playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts
              ./all-blob-reports
 
+      - name: Merge blobs → JSON (for Qase reporter)
+        run: |
+          mkdir -p reports
+          npx playwright merge-reports \
+            --reporter json \
+            ./all-blob-reports > reports/results.json
+
       - name: Upload merged HTML report
         uses: actions/upload-artifact@v4
         with:
           name: html-report
           path: playwright-report
+          retention-days: 14
+
+      # Consumed by post-results-to-qase.yml via workflow_run trigger.
+      - name: Upload merged Playwright JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-json-results
+          path: reports/results.json
           retention-days: 14
 
       - name: Upload traceability matrix

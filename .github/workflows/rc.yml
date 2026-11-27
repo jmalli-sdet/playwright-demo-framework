@@ -71,6 +71,18 @@ jobs:
           path: reports/allure-results
           retention-days: 30
 
+      # Per-shard JSON results — the `publish` job merges them into one
+      # `playwright-json-results` artifact that post-results-to-qase.yml
+      # consumes. Analog of the per-device reformattedTestResults.json
+      # files in Nike's Jenkinsfile.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: json-${{ matrix.project }}-${{ matrix.shard }}
+          path: reports/results.json
+          retention-days: 30
+          if-no-files-found: warn
+
   publish:
     name: Publish RC report + release notes
     if: always()
@@ -93,10 +105,24 @@ jobs:
         run: npx playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts
              ./all-blob-reports
 
+      - name: Merge blobs → JSON (for Qase reporter)
+        run: |
+          mkdir -p reports
+          npx playwright merge-reports \
+            --reporter json \
+            ./all-blob-reports > reports/results.json
+
       - uses: actions/upload-artifact@v4
         with:
           name: html-report
           path: playwright-report
+          retention-days: 365
+
+      # Consumed by post-results-to-qase.yml via workflow_run trigger.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playwright-json-results
+          path: reports/results.json
           retention-days: 365
 
       - name: Write release notes

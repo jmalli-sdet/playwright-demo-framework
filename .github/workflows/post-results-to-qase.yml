@@ -1,0 +1,214 @@
+# ≈ Nike Jenkinsfile-android-qe-multi-threaded-dynamic-jira-execution.groovy
+#   (the "Create Test Execution" + "git clone automated-jira-execution-reporter"
+#    + "TestCaseCoverageReporter" stages)
+#
+# Post Playwright results → Qase (= Jira+Xray Test Execution)
+#
+# Triggered automatically once the upstream test workflow finishes. Clones the
+# playwright-qase-execution-reporter at CI time (exactly like Nike's
+# `rm -rf automated-jira-execution-reporter ||: ; git clone ...`), installs it
+# into a venv, generates the Qase bulk-results JSON, creates the Qase run,
+# posts results, completes the run, writes a Slack summary, and (best-effort)
+# generates a coverage report.
+#
+# Required repo secrets:
+#   QASE_API_TOKEN            Qase personal API token (= Nike's ATF_JIRA_PAT)
+#   SLACK_WEBHOOK  (optional) Slack incoming-webhook URL
+#
+# Optional repo variables (Settings → Variables):
+#   QASE_PLAN_ID              Qase Test Plan id to link the run under
+#   QASE_ENVIRONMENT_ID       Qase environment id (per-locale split)
+#   QASE_SUITE_ID             Qase suite id to scope the coverage reporter
+#   QASE_PROJECT_CODE         defaults to "DEMO" if unset
+#   REPORTER_REPO             defaults to "<owner>/playwright-qase-execution-reporter"
+#   REPORTER_REF              defaults to "main" (set to a tag like "v1.0.0" to pin)
+
+name: Post results to Qase
+
+on:
+  workflow_run:
+    workflows:
+      - "Nightly • P2 Regression"
+      - "RC • Full suite"
+      - "PR • P1 Smoke"
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      upstream_run_id:
+        description: "Upstream workflow run ID to pull the playwright-json-results artifact from"
+        required: true
+      version:
+        description: "Build version to tag the Qase run with"
+        default: "0.1.0"
+      priority:
+        description: "Test priority label (P1 / P2 / Smoke / Regression)"
+        default: "P2"
+      project:
+        description: "Qase project code"
+        default: "DEMO"
+
+concurrency:
+  group: qase-reporting-${{ github.event.workflow_run.id || inputs.upstream_run_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  report-to-qase:
+    name: Create Qase run + notify Slack
+    # On workflow_run: only proceed if the upstream run finished successfully.
+    # workflow_dispatch has no conclusion so always run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      # ─── Positional-argv contract (identical layout to
+      #     playwright-qase-execution-reporter README §"CLI contract") ──────────
+      PROJECT_CODE: ${{ vars.QASE_PROJECT_CODE || inputs.project || 'DEMO' }}
+      PLATFORM: Playwright
+      LANGUAGE: en
+      REGION: US
+      VERSION: ${{ inputs.version || github.event.workflow_run.head_branch || '0.1.0' }}
+      TEST_PRIORITY: ${{ inputs.priority || 'P2' }}
+      # ─── Reporter repo pin (= Nike's hardcoded repo URL) ──────────────────────
+      REPORTER_REPO: ${{ vars.REPORTER_REPO || format('{0}/playwright-qase-execution-reporter', github.repository_owner) }}
+      REPORTER_REF: ${{ vars.REPORTER_REF || 'main' }}
+
+    steps:
+      - name: Checkout consumer repo (metadata only)
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Download the merged Playwright JSON from the upstream workflow's artifacts.
+      # Equivalent to Nike's `adb pull $EXTERNAL_APP_STRORAGE/Documents/
+      # reformattedTestResults.json` from each device, followed by the Jenkins
+      # `publishArtifacts` step.
+      - name: Download Playwright JSON from upstream workflow
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: playwright-json-results
+          path: reports
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download Playwright JSON (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@v4
+        with:
+          name: playwright-json-results
+          path: reports
+          run-id: ${{ inputs.upstream_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sanity-check results.json
+        run: |
+          test -s reports/results.json || { echo "::error::reports/results.json missing or empty"; exit 1; }
+          echo "results.json size: $(wc -c < reports/results.json) bytes"
+
+      # ─── Clone-at-CI-time reporter (= Nike's `git clone automated-jira-
+      #     execution-reporter` + `python3 -m venv` + `pip install`) ────────────
+      - name: Clone + install playwright-qase-execution-reporter
+        run: |
+          rm -rf playwright-qase-execution-reporter ||:
+          git clone --depth 1 --branch "${REPORTER_REF}" \
+            "https://github.com/${REPORTER_REPO}.git" \
+            playwright-qase-execution-reporter
+          python3 -m venv playwright-qase-execution-reporter/venv
+          source playwright-qase-execution-reporter/venv/bin/activate
+          pip install --quiet --upgrade pip
+          pip install --quiet -r playwright-qase-execution-reporter/requirements.txt
+
+      # ─── Entry 1 of 4: generate Qase bulk-results JSON ───────────────────────
+      - name: Generate Qase bulk-results JSON
+        run: |
+          source playwright-qase-execution-reporter/venv/bin/activate
+          python3 playwright-qase-execution-reporter/QaseResultsGenerator.py \
+            "$PROJECT_CODE" "$PLATFORM" "$LANGUAGE" "$REGION" "$VERSION" "$TEST_PRIORITY"
+
+      # ─── Entry 2 of 4: create run + bulk-post + complete + Slack ─────────────
+      # Analog of Nike's
+      #   python3 automated-jira-execution-reporter/NikeAppAndroidReporter.py \
+      #     Android ${TEST_PRIORITY} ${LANGUAGE} ${REGION} "${VERSION_NUMBER}" \
+      #     "${TEST_EXECUTION_TICKET_SUMMARY}"
+      - name: Create Qase run + post results + complete + write Slack message
+        env:
+          QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+          QASE_PLAN_ID: ${{ vars.QASE_PLAN_ID }}
+          QASE_ENVIRONMENT_ID: ${{ vars.QASE_ENVIRONMENT_ID }}
+        run: |
+          source playwright-qase-execution-reporter/venv/bin/activate
+          RUN_TITLE="${TEST_PRIORITY} | ${PLATFORM} | ${LANGUAGE}_${REGION} | Automated Test | ${VERSION}"
+          echo "RUN_TITLE=${RUN_TITLE}" >> "$GITHUB_ENV"
+          python3 playwright-qase-execution-reporter/QaseExecutionReporter.py \
+            "$PROJECT_CODE" "$PLATFORM" "$LANGUAGE" "$REGION" "$VERSION" "$TEST_PRIORITY" "$RUN_TITLE"
+
+      - name: Upload Slack message artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qase-slack-message
+          path: slackMessage.txt
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Post Slack message
+        if: ${{ success() && env.SLACK_WEBHOOK != '' }}
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+        run: |
+          test -s slackMessage.txt || { echo "No slackMessage.txt; skipping."; exit 0; }
+          payload=$(python3 -c 'import json; print(json.dumps({"text": open("slackMessage.txt").read()}))')
+          curl -sS -X POST -H 'content-type: application/json' --data "$payload" "$SLACK_WEBHOOK"
+
+      # ─── Entry 4 of 4: coverage reporter (best-effort, mirrors Nike's
+      #     `if (SEND_RESULTS_TO_AAAS.toBoolean())` stage) ───────────────────────
+      - name: Generate Qase coverage report
+        if: success()
+        continue-on-error: true
+        env:
+          QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+          TEST_CASE_PRIORITY: ${{ env.TEST_PRIORITY }}
+          QASE_SUITE_ID: ${{ vars.QASE_SUITE_ID }}
+        run: |
+          source playwright-qase-execution-reporter/venv/bin/activate
+          python3 playwright-qase-execution-reporter/TestCaseCoverageReporter.py
+
+      - name: Upload coverage report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qase-coverage-report
+          path: coverageReport.json
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: Post run summary to GITHUB_STEP_SUMMARY
+        if: always()
+        run: |
+          {
+            echo "### Qase reporting"
+            echo
+            echo "- Project: \`$PROJECT_CODE\`"
+            echo "- Platform/locale: \`$PLATFORM / ${LANGUAGE}_${REGION}\`"
+            echo "- Version: \`$VERSION\`"
+            echo "- Priority: \`$TEST_PRIORITY\`"
+            echo "- Run title: \`${RUN_TITLE:-n/a}\`"
+            echo
+            if [ -s slackMessage.txt ]; then
+              echo '#### Slack summary'
+              echo '```'
+              cat slackMessage.txt
+              echo '```'
+            fi
+            if [ -s coverageReport.json ]; then
+              echo '#### Coverage'
+              echo '```json'
+              cat coverageReport.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

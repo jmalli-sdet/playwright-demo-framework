@@ -26,7 +26,8 @@
     "ci:merge": "playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts ./all-blob-reports",
     "ci:blob": "PLAYWRIGHT_BLOB=1 playwright test",
     "docker:test": "docker compose run --rm tests",
-    "docker:report": "docker compose up report"
+    "docker:report": "docker compose up report",
+    "qase:post": "bash scripts/post-to-qase.sh"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

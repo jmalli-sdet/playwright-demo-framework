@@ -74,6 +74,19 @@ jobs:
           path: reports/allure-results
           retention-days: 7
 
+      # Per-shard Playwright JSON results — consumed by the downstream
+      # `post-results-to-qase` workflow (= Nike's "git clone automated-jira-
+      # execution-reporter" stage in Jenkinsfile-android-qe-multi-threaded-
+      # dynamic-jira-execution.groovy, which pulls reformattedTestResults.json
+      # off each device shard).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-json-${{ matrix.project }}-${{ matrix.shard }}
+          path: reports/results.json
+          retention-days: 7
+          if-no-files-found: warn
+
   merge:
     name: Merge reports + notify
     if: always()
@@ -98,10 +111,32 @@ jobs:
         run: npx playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts
              ./all-blob-reports
 
+      # Merge per-shard blob JSONs into one `reports/results.json`. The downstream
+      # `post-results-to-qase.yml` workflow consumes this single file via a
+      # `workflow_run` trigger. Analog of Nike's Jenkinsfile that concatenates
+      # reformattedTestResults-${portNumber}.json files pulled from each device
+      # into one XRay payload before the `XrayImportBuilder` step runs.
+      - name: Merge blobs → JSON (for Qase reporter)
+        run: |
+          mkdir -p reports
+          npx playwright merge-reports \
+            --reporter json \
+            ./all-blob-reports > reports/results.json
+          echo "Merged JSON entries: $(jq '[.suites[].specs[].tests[]] | length' reports/results.json)"
+
       - uses: actions/upload-artifact@v4
         with:
           name: html-report
           path: playwright-report
+          retention-days: 30
+
+      # Named `playwright-json-results` so post-results-to-qase.yml can download
+      # it with a stable artifact name (= Nike's `reformattedTestResults.json`
+      # handed to NikeAppAndroidReporter.py).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playwright-json-results
+          path: reports/results.json
           retention-days: 30
 
       - uses: actions/upload-artifact@v4

@@ -28,3 +28,10 @@ npm-debug.log*
 # Visual regression snapshots overrides
 **/__snapshots__/*-actual.*
 **/__snapshots__/*-diff.*
+
+# playwright-qase-execution-reporter — local run artifacts + cloned repo
+# (produced by `npm run qase:post` / scripts/post-to-qase.sh)
+.qase-reporter/
+reformattedTestResults.json
+slackMessage.txt
+coverageReport.json

@@ -63,12 +63,17 @@ export default defineConfig({
     //   • local runs                    → list + html + junit + json + DocumentationReporter
     //   • CI shards (PLAYWRIGHT_BLOB=1) → github + blob (one .zip per shard, merged in a
     //                                      downstream job via `playwright merge-reports`)
+    //                                      + json (per-shard results.json, consumed by the
+    //                                      playwright-qase-execution-reporter — mirrors
+    //                                      Nike's Jenkinsfile stage that pulls
+    //                                      reformattedTestResults.json off each device)
     //   • Allure (ALLURE=1)             → appended on top of whichever stack is active
     reporter: (() => {
         const base: Parameters<typeof defineConfig>[0]['reporter'] = process.env.PLAYWRIGHT_BLOB
             ? [
                 ['github'],
                 ['blob', { outputDir: 'reports/blob' }],
+                ['json', { outputFile: 'reports/results.json' }],
                 ['./src/utils/reporting/DocumentationReporter.ts'],
             ]
             : [
