@@ -1,31 +1,32 @@
 //
 //  UITestBase.ts
-//  playwright-demo-framework
+//  playwright-demo-framework — consumer-side extension of the shared foundation.
 //
-//  Equivalent of the reference suite's UITestBase.kt + RuleChain.
+//  = Nike consumer app that depends on the `mpe.foundation.ui-testing` plugin:
+//    this file is the equivalent of a consumer repo's `UITestBase.kt` that
+//    extends `UITestingFactory.createUITesting(...)` and adds app-specific
+//    page objects / API clients on top.
 //
-//  In the reference suite, @Rule RuleChain composes TestWatcherRule → DisabledTestRule → PdpConfigurationRule →
-//  UrbanAirshipNotificationsRule → BotProtectionHeaderRule, with CoroutineExceptionHandlerRule
-//  as the outermost rule.
-//
-//  In Playwright we compose that behavior as a chain of custom fixtures. Fixture order is
-//  "outside-in": the first fixture listed below runs first and tears down last, which maps
-//  directly to RuleChain.outerRule(...).around(...).around(...).
-//
-//  Every *Steps / page-object class is exposed as a fixture — the equivalent of
-//  `protected val checkoutSteps = CheckoutSteps(composeTestRule)` in UITestBase.kt.
+//  The rule chain (UncaughtExceptionRule → DisabledTestRule → NotificationsRule
+//  → BotProtectionHeaderRule → ad-blocker → TestWatcherRule) is now owned by
+//  `@jmalli-sdet/playwright-foundation` — pinned via `^0.2.0` in package.json.
+//  Everything below is purely consumer-owned: feature `*Steps` fixtures,
+//  API clients, test-data, and the per-test region setup hook.
 //
 
-import { test as base, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test';
-import '../../utils/extensions/ExpectExtensions';  // side-effect import — registers types for custom matchers
+import type { APIRequestContext } from '@playwright/test';
+import {
+    createUITestBase,
+    expect,
+    type Page,
+    type BrowserContext,
+} from '@jmalli-sdet/playwright-foundation/base';
+import { setRegion }                      from '@jmalli-sdet/playwright-foundation/helpers';
+import { applyPdpConfigurationRule }      from '@jmalli-sdet/playwright-foundation/rules';
 
-// ── Rules (= base/rules/ in reference) ─────────────────────────────────────────────
-import { applyUncaughtExceptionRule } from './rules/UncaughtExceptionRule';
-import { applyTestWatcherRule }        from './rules/TestWatcherRule';
-import { applyDisabledTestRule }       from './rules/DisabledTestRule';
-import { applyPdpConfigurationRule }   from './rules/PdpConfigurationRule';
-import { applyNotificationsRule }      from './rules/NotificationsRule';
-import { applyBotProtectionHeaderRule } from './rules/BotProtectionHeaderRule';
+// Register this project's custom matchers (toHaveCurrencyFormat('Rs.') etc.).
+// Side-effect import — the file calls registerCustomMatchers() on load.
+import '../../utils/extensions/ExpectExtensions';
 
 // ── Resources (= resources/ in reference) ──────────────────────────────────────────
 import { TestData } from '../../resources/TestData';
@@ -49,16 +50,11 @@ import { DeeplinkSteps }         from '../deeplinking/DeeplinkSteps';
 import { FavoritesSteps }        from '../favorites/FavoritesSteps';
 import { UserLocaleConfigurationSteps } from '../userLocaleConfiguration/UserLocaleConfigurationSteps';
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-import { setRegion }     from '../../utils/helpers/RegionHelper';
-import { NetworkHelper } from '../../utils/helpers/NetworkHelper';
-
 /**
  * Fixture set exposed to every test in the framework.
  *
  * Direct Reference analog:
  *     protected val testData = TestData()
- *     protected val device = DeviceWrappers()
  *     protected val loginSteps = LoginSteps()
  *     protected val checkoutSteps = CheckoutSteps(composeTestRule)
  *     ...
@@ -86,10 +82,24 @@ type UIFixtures = {
 };
 
 /**
- * `test` is the UITestBase equivalent. Every spec in the framework imports from here:
+ * `test` is the UITestBase equivalent. Every spec imports from here:
  *     import { test, expect } from '../../testSteps/base/UITestBase';
+ *
+ * The foundation's `createUITestBase({...})` owns the full rule chain and
+ * exposes two hooks (`beforeEach` / `afterEach`) for consumer-specific setup.
+ * We use `beforeEach` to apply the PdpConfigurationRule (console forwarding)
+ * and do the per-test region setup — same semantics as the original hand-rolled
+ * `page` fixture, now delegated to the shared foundation.
  */
-export const test = base.extend<UIFixtures>({
+export const test = createUITestBase({
+    beforeEach: async ({ page, context, testInfo }) => {
+        // Forward SUT console.error / console.warn to CI logs.
+        applyPdpConfigurationRule(page);
+
+        // Per-test region/locale setup — mirrors Nike's regionSetUp() @Before.
+        await setRegion(context, testInfo.project.use.locale ?? 'en-US');
+    },
+}).extend<UIFixtures>({
 
     // ── Resources ─────────────────────────────────────────────────────────────
     testData: async ({}, use) => {
@@ -114,34 +124,6 @@ export const test = base.extend<UIFixtures>({
     deeplinkSteps:       async ({ page }, use) => { await use(new DeeplinkSteps(page)); },
     favoritesSteps:      async ({ page }, use) => { await use(new FavoritesSteps(page)); },
     userLocaleConfigurationSteps: async ({ page }, use) => { await use(new UserLocaleConfigurationSteps(page)); },
-
-    // ── The `page` fixture is overridden to compose our "RuleChain" ───────────
-    //    Order below mirrors RuleChain.outerRule(...).around(...).around(...):
-    //      1. UncaughtExceptionRule  (outermost — catches everything)
-    //      2. TestWatcherRule        (screenshots / trace on failure)
-    //      3. DisabledTestRule       (skips flagged tests)
-    //      4. PdpConfigurationRule   (per-test env tweaks)
-    //      5. NotificationsRule      (dismiss browser notifications)
-    //      6. BotProtectionHeaderRule (extra headers for bot-blocked sites)
-    page: async ({ page, context }, use, testInfo) => {
-        applyUncaughtExceptionRule(page, testInfo);
-        applyDisabledTestRule(testInfo);
-        applyPdpConfigurationRule(page);
-        await applyNotificationsRule(context);
-        await applyBotProtectionHeaderRule(context);
-
-        // Strip ads/analytics — faster + more reliable + clean console.
-        await NetworkHelper.blockAds(context);
-
-        // region/locale setup — equivalent of @Before { regionSetUp() }
-        await setRegion(context, testInfo.project.use.locale ?? 'en-US');
-
-        // Hand the configured page to the test.
-        await use(page);
-
-        // Teardown runs in reverse order (= RuleChain post-evaluate).
-        await applyTestWatcherRule(page, testInfo);
-    },
 });
 
 export { expect };
