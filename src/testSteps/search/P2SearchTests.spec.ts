@@ -6,14 +6,15 @@
 
 import { test, expect } from '../base/UITestBase';
 import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
+import { withRetries } from '@jmalli-sdet/playwright-foundation/rules';
 import { TestData } from '../../resources/TestData';
 
 test.describe('Search — P2 Regression', { tag: ['@P2', '@regression', '@search'] }, () => {
 
     // Data-driven loop hits the AUT concurrently — give this describe its own
-    // retry budget to absorb occasional server-side flakes.
-    // (Demonstrates per-describe `test.describe.configure({ retries })`.)
-    test.describe.configure({ retries: 1 });
+    // retry budget to absorb occasional server-side flakes. Routed through the
+    // foundation's `withRetries(count)` helper (= Nike's RetryTestRule).
+    withRetries(1);
 
 
     for (const { query, expectedKeyword } of new TestData().searchQueries()) {
