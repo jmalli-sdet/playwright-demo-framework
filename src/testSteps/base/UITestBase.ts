@@ -23,6 +23,7 @@ import {
 } from '@jmalli-sdet/playwright-foundation/base';
 import { setRegion }                      from '@jmalli-sdet/playwright-foundation/helpers';
 import { applyPdpConfigurationRule }      from '@jmalli-sdet/playwright-foundation/rules';
+import { BrowserContextWrapper }          from '@jmalli-sdet/playwright-foundation/wrappers';
 
 // Register this project's custom matchers (toHaveCurrencyFormat('Rs.') etc.).
 // Side-effect import — the file calls registerCustomMatchers() on load.
@@ -64,6 +65,10 @@ type UIFixtures = {
     testData: TestData;
     authApi: AuthorizationApiClient;
     userAccountApi: UserAccountApiClient;
+
+    // foundation wrapper — thin helper over the raw BrowserContext for steps
+    // that need per-context ops (grantPermissions, clearCookies, setLocale, ...)
+    browserContextWrapper: BrowserContextWrapper;
 
     // feature steps (= *Steps.kt classes)
     loginSteps:          LoginSteps;
@@ -109,6 +114,9 @@ export const test = createUITestBase({
     // ── API clients (share the browser's APIRequestContext → shared cookies) ─
     authApi:        async ({ request }, use) => { await use(new AuthorizationApiClient(request)); },
     userAccountApi: async ({ request }, use) => { await use(new UserAccountApiClient(request)); },
+
+    // ── Foundation wrappers ───────────────────────────────────────────────────
+    browserContextWrapper: async ({ context }, use) => { await use(new BrowserContextWrapper(context)); },
 
     // ── Feature steps — same lifetime as the `page` fixture ───────────────────
     loginSteps:          async ({ page }, use) => { await use(new LoginSteps(page)); },

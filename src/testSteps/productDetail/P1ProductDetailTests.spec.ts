@@ -4,16 +4,15 @@
 //
 
 import { test, expect } from '../base/UITestBase';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 
 test.describe('Product Detail — P1 Smoke', { tag: ['@P1', '@smoke', '@pdp'] }, () => {
 
     test('P1 | PDP | Direct-link opens PDP and shows all product attributes',
         async ({ productDisplaySteps, page }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Direct navigation to a known PDP shows name/price/availability/condition/brand; price matches custom toHaveCurrencyFormat matcher.' },
-                { type: 'jira', description: 'DEMO-301' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Direct navigation to a known PDP shows name/price/availability/condition/brand; price matches custom toHaveCurrencyFormat matcher.');
+            Jira(testInfo, 'DEMO-301');
+            Priority(testInfo, 'P1');
             await productDisplaySteps.openPdpById(1);
             await productDisplaySteps.verifyPdpDetailsVisible();
 
@@ -24,11 +23,9 @@ test.describe('Product Detail — P1 Smoke', { tag: ['@P1', '@smoke', '@pdp'] },
 
     test('P1 | PDP | Setting quantity=3 adds 3 items to the cart',
         async ({ productDisplaySteps, page }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Quantity entered on the PDP is honored on the cart row.' },
-                { type: 'jira', description: 'DEMO-302' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Quantity entered on the PDP is honored on the cart row.');
+            Jira(testInfo, 'DEMO-302');
+            Priority(testInfo, 'P1');
             await productDisplaySteps.openPdpById(1);
             await productDisplaySteps.setQuantity(3);
             await productDisplaySteps.addToCart();

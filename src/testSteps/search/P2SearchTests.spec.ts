@@ -5,6 +5,7 @@
 //
 
 import { test, expect } from '../base/UITestBase';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 import { TestData } from '../../resources/TestData';
 
 test.describe('Search — P2 Regression', { tag: ['@P2', '@regression', '@search'] }, () => {
@@ -19,11 +20,9 @@ test.describe('Search — P2 Regression', { tag: ['@P2', '@regression', '@search
 
         test(`P2 | SEARCH | Keyword "${query}" returns matching results`,
             async ({ searchSteps }, testInfo) => {
-                testInfo.annotations.push(
-                    { type: 'description', description: `Data-driven: every result for "${query}" contains "${expectedKeyword}".` },
-                    { type: 'jira', description: 'DEMO-299' },
-                    { type: 'priority', description: 'P2' },
-                );
+                Description(testInfo, `Data-driven: every result for "${query}" contains "${expectedKeyword}".`);
+                Jira(testInfo, 'DEMO-299');
+                Priority(testInfo, 'P2');
 
                 await searchSteps.openProductsPage();
                 await searchSteps.searchFor(query);

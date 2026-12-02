@@ -7,17 +7,16 @@
 //
 
 import { test, expect } from '@playwright/test';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 import { ClockHelper } from '../src/utils/helpers/ClockHelper';
 
 test.describe('Clock mocking — @P2 @clock', { tag: ['@P2', '@regression', '@clock'] }, () => {
 
     test('P2 | CLOCK | Install clock → Date.now reads the frozen moment',
         async ({ page }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'page.clock.install freezes the browser clock so time-dependent code sees a deterministic moment.' },
-                { type: 'jira', description: 'DEMO-1201' },
-                { type: 'priority', description: 'P2' },
-            );
+            Description(testInfo, 'page.clock.install freezes the browser clock so time-dependent code sees a deterministic moment.');
+            Jira(testInfo, 'DEMO-1201');
+            Priority(testInfo, 'P2');
 
             await ClockHelper.freezeAt(page, '2026-01-15T10:00:00Z');
             await page.goto('/');
@@ -28,11 +27,9 @@ test.describe('Clock mocking — @P2 @clock', { tag: ['@P2', '@regression', '@cl
 
     test('P2 | CLOCK | fastForward advances the frozen clock instantly',
         async ({ page }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'page.clock.fastForward advances time without a real-world wait.' },
-                { type: 'jira', description: 'DEMO-1202' },
-                { type: 'priority', description: 'P2' },
-            );
+            Description(testInfo, 'page.clock.fastForward advances time without a real-world wait.');
+            Jira(testInfo, 'DEMO-1202');
+            Priority(testInfo, 'P2');
 
             await ClockHelper.freezeAt(page, '2026-01-15T10:00:00Z');
             await page.goto('/');
