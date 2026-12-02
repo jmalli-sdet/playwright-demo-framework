@@ -23,8 +23,11 @@ export class ClockHelper {
 
     /** Advance the frozen clock by `ms` milliseconds without waiting in real time. */
     static async advance(page: Page, ms: number): Promise<void> {
-        // Foundation API takes a duration string; convert.
-        await FoundationClockHelper.fastForward(page, `${ms}ms`);
+        // Playwright's page.clock.fastForward accepts number (= ms) or 'mm:ss' /
+        // 'hh:mm:ss'. The foundation's wrapper is typed `string`-only, so we fall
+        // through to the raw API here. TODO: widen the foundation signature to
+        // `number | string` and route through it instead.
+        await page.clock.fastForward(ms);
     }
 
     /** Resume real-time progression. */

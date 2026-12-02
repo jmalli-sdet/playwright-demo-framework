@@ -98,7 +98,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge into HTML report
-        run: npx playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts
+        run: npx playwright merge-reports --reporter html,@jmalli-sdet/playwright-foundation/reporters/documentation
              ./all-blob-reports
 
       - name: Upload merged HTML report
