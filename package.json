@@ -23,10 +23,13 @@
     "test:allure": "ALLURE=1 playwright test",
     "allure:generate": "allure generate reports/allure-results -o reports/allure-report --clean",
     "allure:open": "allure open reports/allure-report",
-    "ci:merge": "playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts ./all-blob-reports",
+    "ci:merge": "playwright merge-reports --reporter html,@jmalli-sdet/playwright-foundation/reporters/documentation ./all-blob-reports",
     "ci:blob": "PLAYWRIGHT_BLOB=1 playwright test",
     "docker:test": "docker compose run --rm tests",
     "docker:report": "docker compose up report"
+  },
+  "dependencies": {
+    "@jmalli-sdet/playwright-foundation": "^0.2.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

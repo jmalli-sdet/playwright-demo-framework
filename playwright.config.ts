@@ -53,14 +53,14 @@ export default defineConfig({
             ? [
                 ['github'],
                 ['blob', { outputDir: 'reports/blob' }],
-                ['./src/utils/reporting/DocumentationReporter.ts'],
+                ['@jmalli-sdet/playwright-foundation/reporters/documentation'],
             ]
             : [
                 ['list'],
                 ['html', { outputFolder: 'reports/html', open: 'never' }],
                 ['junit', { outputFile: 'reports/junit.xml' }],
                 ['json',  { outputFile: 'reports/results.json' }],
-                ['./src/utils/reporting/DocumentationReporter.ts'],
+                ['@jmalli-sdet/playwright-foundation/reporters/documentation'],
             ];
         if (process.env.ALLURE) {
             (base as unknown as unknown[][]).push(['allure-playwright', { resultsDir: 'reports/allure-results' }]);
