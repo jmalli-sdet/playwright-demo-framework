@@ -86,7 +86,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge blobs
-        run: npx playwright merge-reports --reporter html,./src/utils/reporting/DocumentationReporter.ts
+        run: npx playwright merge-reports --reporter html,@jmalli-sdet/playwright-foundation/reporters/documentation
              ./all-blob-reports
 
       - uses: actions/upload-artifact@v4
