@@ -28,6 +28,7 @@ import { BrowserContextWrapper }          from '@jmalli-sdet/playwright-foundati
 // Register this project's custom matchers (toHaveCurrencyFormat('Rs.') etc.).
 // Side-effect import — the file calls registerCustomMatchers() on load.
 import '../../utils/extensions/ExpectExtensions';
+import { STEALTH_INIT_SCRIPT } from '../../utils/extensions/StealthInit';
 
 // ── Resources (= resources/ in reference) ──────────────────────────────────────────
 import { TestData }            from '../../resources/TestData';
@@ -98,7 +99,13 @@ type UIFixtures = {
  * `page` fixture, now delegated to the shared foundation.
  */
 export const test = createUITestBase({
+    // Don't send the framework's `x-automation` header — it tips off bot filters.
+    disableBotProtectionHeader: true,
     beforeEach: async ({ page, context, testInfo }) => {
+        // Make the browser look like a normal user, not an automated one.
+        // Must run before the first page load to take effect.
+        await context.addInitScript(STEALTH_INIT_SCRIPT);
+
         // Forward SUT console.error / console.warn to CI logs.
         applyPdpConfigurationRule(page);
 

@@ -11,6 +11,7 @@
 
 import { expect, type Page, type Locator, type Download } from '@playwright/test';
 import { test } from '@playwright/test';
+import { tagFailure } from '@jmalli-sdet/playwright-foundation/base';
 
 export interface PaymentDetails {
     nameOnCard: string;
@@ -92,7 +93,18 @@ export class CheckoutSteps {
 
     async placeOrder(): Promise<void> {
         await test.step('Place order', async () => {
-            await this.placeOrderBtn.click();
+            // Classify any failure of this critical click via the foundation's
+            // tagFailure() helper. It attaches a `FailureTag` annotation to
+            // testInfo so downstream reporters (DocumentationReporter, Qase)
+            // can group failures by category (TIMEOUT / SELECTOR_NOT_FOUND / …).
+            // testInfo is pulled via test.info() so the Step keeps its no-arg
+            // signature.
+            try {
+                await this.placeOrderBtn.click();
+            } catch (err) {
+                tagFailure(test.info(), err);
+                throw err;
+            }
             await expect(this.page).toHaveURL(/\/payment$/);
         });
     }
@@ -111,7 +123,12 @@ export class CheckoutSteps {
 
     async submitPayment(): Promise<void> {
         await test.step('Submit payment', async () => {
-            await this.payConfirmBtn.click();
+            try {
+                await this.payConfirmBtn.click();
+            } catch (err) {
+                tagFailure(test.info(), err);
+                throw err;
+            }
         });
     }
 

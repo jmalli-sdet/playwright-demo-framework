@@ -10,6 +10,7 @@ import { defineConfig, devices } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { registerCustomMatchers } from './src/utils/extensions/ExpectExtensions';
+import { STEALTH_LAUNCH_ARGS } from './src/utils/extensions/StealthInit';
 
 dotenv.config();
 registerCustomMatchers();   // makes `expect().toHaveCurrencyFormat()` globally available
@@ -26,6 +27,11 @@ const sharedUse = {
     // automationexercise.com tags inputs with `data-qa` instead of `data-testid`.
     // Teach `page.getByTestId(...)` to honour that attribute.
     testIdAttribute: 'data-qa',
+    // Chromium launch args that further reduce bot-detection surface — drops
+    // the `--enable-automation` banner and disables the `AutomationControlled`
+    // Blink feature. Ignored (harmless) by WebKit/Firefox projects. Pair with
+    // STEALTH_INIT_SCRIPT which is applied per-context (see auth.setup.ts).
+    launchOptions: { args: [...STEALTH_LAUNCH_ARGS] },
 };
 
 export default defineConfig({
