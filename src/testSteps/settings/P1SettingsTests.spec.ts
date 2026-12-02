@@ -7,17 +7,16 @@
 //
 
 import { test } from '../base/UITestBase';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 import * as path from 'path';
 
 test.describe('Contact Us — P1 Smoke', { tag: ['@P1', '@smoke', '@settings'] }, () => {
 
     test('P1 | CONTACT | Submits contact form with file attachment',
         async ({ settingSteps }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Fills the contact-us form, attaches a file via setInputFiles, accepts the confirm dialog, and verifies the success alert.' },
-                { type: 'jira', description: 'DEMO-901' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Fills the contact-us form, attaches a file via setInputFiles, accepts the confirm dialog, and verifies the success alert.');
+            Jira(testInfo, 'DEMO-901');
+            Priority(testInfo, 'P1');
 
             // A file we know is always present in the repo — use the README.
             const attachment = path.resolve('README.md');

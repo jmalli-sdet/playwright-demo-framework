@@ -10,6 +10,7 @@
 //
 
 import { test, expect } from '../base/UITestBase';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 import { AUTH_STATE_FILE } from '../../resources/AuthState';
 
 test.use({ storageState: AUTH_STATE_FILE });
@@ -18,11 +19,9 @@ test.describe('Favorites — P1 Smoke', { tag: ['@P1', '@smoke', '@favorites'] }
 
     test('P1 | FAV | Signed-in user can browse the Polo brand gridwall',
         async ({ favoritesSteps, profileSteps }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Logged-in user uses the Brands sidebar as a proxy for "my favorite brands" and lands on a non-empty gridwall.' },
-                { type: 'jira', description: 'DEMO-901' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Logged-in user uses the Brands sidebar as a proxy for "my favorite brands" and lands on a non-empty gridwall.');
+            Jira(testInfo, 'DEMO-901');
+            Priority(testInfo, 'P1');
 
             await favoritesSteps.openProducts();
             await favoritesSteps.openBrand('Polo');
@@ -32,11 +31,9 @@ test.describe('Favorites — P1 Smoke', { tag: ['@P1', '@smoke', '@favorites'] }
 
     test('P1 | FAV | Switching brands updates the gridwall',
         async ({ favoritesSteps }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Each brand click produces a distinct gridwall URL + title; verifies the sidebar is an actual filter, not a decoration.' },
-                { type: 'jira', description: 'DEMO-902' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Each brand click produces a distinct gridwall URL + title; verifies the sidebar is an actual filter, not a decoration.');
+            Jira(testInfo, 'DEMO-902');
+            Priority(testInfo, 'P1');
 
             await favoritesSteps.openProducts();
 

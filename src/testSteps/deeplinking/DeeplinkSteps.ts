@@ -7,6 +7,7 @@
 
 import { expect, type Page, type BrowserContext } from '@playwright/test';
 import { test } from '@playwright/test';
+import { DeeplinkNavigator } from '@jmalli-sdet/playwright-foundation/wrappers';
 
 export interface CapturedDialog {
     type:    string;
@@ -15,11 +16,17 @@ export interface CapturedDialog {
 
 export class DeeplinkSteps {
 
-    constructor(private readonly page: Page) {}
+    private readonly navigator: DeeplinkNavigator;
 
-    async directDeeplink(path: string): Promise<void> {
+    constructor(private readonly page: Page) {
+        // Base URL comes from playwright.config.ts#use.baseURL (BASE_URL env var).
+        // The foundation DeeplinkNavigator resolves relative paths against it.
+        this.navigator = new DeeplinkNavigator(page, process.env.BASE_URL ?? 'https://automationexercise.com');
+    }
+
+    async directDeeplink(path: string, queryParams?: Record<string, string>): Promise<void> {
         await test.step(`Direct deeplink to ${path}`, async () => {
-            await this.page.goto(path);
+            await this.navigator.open(path, { queryParams });
         });
     }
 

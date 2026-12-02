@@ -8,6 +8,7 @@
 //
 
 import { test } from '../base/UITestBase';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 import { faker } from '@faker-js/faker';
 
 // Needs to start logged OUT so the signup form is accessible.
@@ -17,11 +18,9 @@ test.describe('Onboarding — P1 Smoke', { tag: ['@P1', '@smoke', '@onboarding']
 
     test('P1 | ONBOARDING | Full UI signup → logged in → delete account',
         async ({ onboardingSteps }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Generates a random user, completes the full /signup form including selects, verifies logged-in state, then cleans up by deleting the account.' },
-                { type: 'jira', description: 'DEMO-1001' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Generates a random user, completes the full /signup form including selects, verifies logged-in state, then cleans up by deleting the account.');
+            Jira(testInfo, 'DEMO-1001');
+            Priority(testInfo, 'P1');
 
             const firstName = faker.person.firstName();
             const lastName  = faker.person.lastName();

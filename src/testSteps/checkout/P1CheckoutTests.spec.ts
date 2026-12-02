@@ -7,6 +7,7 @@
 //
 
 import { test, expect } from '../base/UITestBase';
+import { Description, Jira, Priority } from '@jmalli-sdet/playwright-foundation/annotations';
 import { AUTH_STATE_FILE } from '../../resources/AuthState';
 
 test.use({ storageState: AUTH_STATE_FILE });
@@ -15,11 +16,9 @@ test.describe('Checkout — P1 Smoke', { tag: ['@P1', '@smoke', '@checkout'] }, 
 
     test('P1 | CHECKOUT | Logged-in user can place an order and download invoice',
         async ({ productDisplaySteps, checkoutSteps, testData, profileSteps }, testInfo) => {
-            testInfo.annotations.push(
-                { type: 'description', description: 'Full happy-path buy flow: PDP → Cart → Checkout → Payment → Order placed → Download invoice.' },
-                { type: 'jira', description: 'DEMO-401' },
-                { type: 'priority', description: 'P1' },
-            );
+            Description(testInfo, 'Full happy-path buy flow: PDP → Cart → Checkout → Payment → Order placed → Download invoice.');
+            Jira(testInfo, 'DEMO-401');
+            Priority(testInfo, 'P1');
 
             // Sanity: storageState is active → we are logged in.
             await profileSteps.goToHome();
