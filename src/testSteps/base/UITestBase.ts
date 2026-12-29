@@ -18,6 +18,8 @@
 
 import { test as base, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test';
 import '../../utils/extensions/ExpectExtensions';  // side-effect import — registers types for custom matchers
+import { STEALTH_INIT_SCRIPT }    from '../../utils/extensions/StealthInit';
+import { readAutBlockedFlag }     from '../../resources/AuthState';
 
 // ── Rules (= base/rules/ in reference) ─────────────────────────────────────────────
 import { applyUncaughtExceptionRule } from './rules/UncaughtExceptionRule';
@@ -124,6 +126,11 @@ export const test = base.extend<UIFixtures>({
     //      5. NotificationsRule      (dismiss browser notifications)
     //      6. BotProtectionHeaderRule (extra headers for bot-blocked sites)
     page: async ({ page, context }, use, testInfo) => {
+        // Stealth evasions — applied via context init script so they take
+        // effect for the test's first page.goto(). Must be installed BEFORE
+        // any navigation; fixture runs before the test body, so we're fine.
+        await context.addInitScript(STEALTH_INIT_SCRIPT);
+
         applyUncaughtExceptionRule(page, testInfo);
         applyDisabledTestRule(testInfo);
         applyPdpConfigurationRule(page);
@@ -142,6 +149,26 @@ export const test = base.extend<UIFixtures>({
         // Teardown runs in reverse order (= RuleChain post-evaluate).
         await applyTestWatcherRule(page, testInfo);
     },
+});
+
+/**
+ * Graceful-skip hook. If auth.setup.ts couldn't get past the AUT's anti-bot
+ * interstitial, it writes a sentinel file (see AuthState.ts). Every dependent
+ * test consults that sentinel here and SKIPS with a clear reason instead of
+ * failing against an empty storageState. CI then shows a clean "SKIPPED —
+ * AUT unavailable" instead of a cascade of red "did not run" errors.
+ */
+test.beforeEach(({}, testInfo) => {
+    const flag = readAutBlockedFlag();
+
+    if (flag) {
+        testInfo.skip(
+            true,
+            `AUT (automationexercise.com) blocked setup at ${flag.at}. ` +
+            `This is an upstream anti-bot / IP-reputation issue on the CI runner, ` +
+            `not a test failure. Details: ${flag.reason}`,
+        );
+    }
 });
 
 export { expect };
