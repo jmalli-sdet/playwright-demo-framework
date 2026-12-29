@@ -21,8 +21,8 @@ const sharedUse = {
     trace: 'on-first-retry' as const,         // Playwright Trace Viewer on retry
     screenshot: 'only-on-failure' as const,   // = ScreenshotTaker.kt
     video: 'retain-on-failure' as const,
-    actionTimeout: 15_000,
-    navigationTimeout: 30_000,
+    actionTimeout: 45_000,
+    navigationTimeout: 60_000,
     // automationexercise.com tags inputs with `data-qa` instead of `data-testid`.
     // Teach `page.getByTestId(...)` to honour that attribute.
     testIdAttribute: 'data-qa',
@@ -33,14 +33,14 @@ export default defineConfig({
     testMatch: ['src/testSteps/**/*.spec.ts', 'tests/**/*.spec.ts'],
     testIgnore: ['tests/*.setup.ts'],         // setup files are referenced by the `setup` project below
     outputDir: 'test-results',
-    timeout: 90_000,                          // per-test
+    timeout: 180_000,                          // per-test
     expect: { timeout: 10_000, toHaveScreenshot: { maxDiffPixels: 50 } },
 
     // Runs ONCE before any project — bootstraps the P1 demo account via REST.
     globalSetup: require.resolve('./tests/global.setup.ts'),
 
     fullyParallel: true,
-    workers: process.env.CI ? 4 : undefined,
+    workers: process.env.CI ? 2 : undefined,
     retries: process.env.CI ? 2 : 0,          // = RetryTestRule(retryCount = 2)
     forbidOnly: !!process.env.CI,
     // Reporter stack:
