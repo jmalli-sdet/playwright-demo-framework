@@ -12,30 +12,116 @@
 //  Mirrors the reference suite's `preTestLoginBySpecificAccount(testAccount)` call, except
 //  it happens once and is reused — which is faster and far more stable.
 //
+//  Resilience note:
+//  automationexercise.com intermittently serves an anti-bot interstitial
+//  (`<title>One moment, please...</title>`) that auto-reloads every ~5s.
+//  Passive `.waitFor` polling rides across self-reloads BUT on GitHub Actions
+//  runner IPs the challenge frequently persists for 2–3 minutes straight,
+//  outlasting a plain 60s budget. We therefore combine two strategies:
+//
+//    1. A generous per-wait budget (180s).
+//    2. Active recovery: if we're still on the interstitial after ~45s, issue
+//       a fresh `page.goto(url)` — a new TLS session can land on a different
+//       Cloudflare edge or get a fresh challenge token, which is what
+//       actually breaks us through when passive waiting won't.
+//
+//  History: logs_46/49 failed at 15s (one reload cycle); logs_53 failed at
+//  60s (passive wait, 3 retries, challenge held for 3+ min). This revision
+//  (active recovery at 180s/wait) is sized to survive the logs_53 scenario.
 
-import { test as setup, expect } from '@playwright/test';
+import { test as setup, type Page, type Locator } from '@playwright/test';
 import { P1_DEMO_ACCOUNT } from '../src/resources/TestData';
 import { AUTH_STATE_FILE } from '../src/resources/AuthState';
 import * as path from 'path';
 import * as fs from 'fs';
+
+const ANTI_BOT_WAIT_MS   = 180_000;   // 3 min per wait
+const RENAV_AFTER_MS     = 45_000;    // re-goto if still on interstitial this long
+const POLL_SLICE_MS      = 3_000;     // short slices so we can re-check title often
+const INTERSTITIAL_TITLE = /one moment/i;
+
+/**
+ * Wait for `locator` to become visible, actively recovering from the
+ * automationexercise.com anti-bot interstitial. Falls back to re-navigating
+ * to `url` if the interstitial persists past `RENAV_AFTER_MS` — this creates
+ * a fresh request that can hit a different Cloudflare edge / challenge state.
+ */
+async function waitForWithInterstitialRecovery(
+    page: Page,
+    locator: Locator,
+    url: string,
+    label: string,
+    budgetMs: number = ANTI_BOT_WAIT_MS,
+): Promise<void> {
+    const deadline     = Date.now() + budgetMs;
+    let   lastReNavAt  = Date.now();
+    let   reNavCount   = 0;
+
+    while (Date.now() < deadline) {
+        try {
+            // Short poll slice — if it succeeds we're done.
+            await locator.waitFor({ state: 'visible', timeout: POLL_SLICE_MS });
+            if (reNavCount > 0) {
+                console.log(`[auth.setup] ${label} visible after ${reNavCount} recovery re-nav(s).`);
+            }
+            return;
+        } catch {
+            const title          = await page.title().catch(() => '');
+            const onInterstitial = INTERSTITIAL_TITLE.test(title);
+            const stuck          = Date.now() - lastReNavAt > RENAV_AFTER_MS;
+
+            if (onInterstitial && stuck) {
+                reNavCount += 1;
+                console.log(
+                    `[auth.setup] Interstitial persistent (title="${title}") — ` +
+                    `re-navigating to ${url} (recovery #${reNavCount})…`,
+                );
+                await page
+                    .goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 })
+                    .catch((e) => console.log(`[auth.setup] recovery goto failed: ${e.message}`));
+                lastReNavAt = Date.now();
+            }
+            // else: let the interstitial's own 5s self-reload keep running.
+        }
+    }
+
+    const finalTitle = await page.title().catch(() => 'unknown');
+    throw new Error(
+        `[auth.setup] ${label} not visible after ${budgetMs}ms ` +
+        `(final page title: "${finalTitle}", recovery re-navs: ${reNavCount}). ` +
+        `automationexercise.com anti-bot challenge is holding this IP longer than our budget.`,
+    );
+}
 
 // Tag with every common filter so `--grep @P1` / `@P2` / `@smoke` / `@regression`
 // still triggers this setup project (Playwright applies --grep to all projects,
 // including setup dependencies).
 setup('@setup @P1 @P2 @smoke @regression authenticate as P1 user and persist storageState',
     async ({ page }) => {
+    // Sized for worst case: 2 waits × 180s + browser startup + form fill + goto
+    // overhead + recovery re-navs. Per-test default (180s) is too tight.
+    setup.setTimeout(420_000);
+
     fs.mkdirSync(path.dirname(AUTH_STATE_FILE), { recursive: true });
 
-    await page.goto('/login');
+    // domcontentloaded (not load) so we don't block on the interstitial's
+    // auto-reload timer firing — we just want to start polling the DOM ASAP.
+    await page.goto('/login', { waitUntil: 'domcontentloaded' });
 
-    await page.getByTestId('login-email').fill(P1_DEMO_ACCOUNT.email);
+    // Wait for the real login form, actively re-navigating if the interstitial
+    // hangs around. This is the step that failed at 60s/passive in logs_53.
+    const emailInput = page.getByTestId('login-email');
+    await waitForWithInterstitialRecovery(page, emailInput, '/login', 'login form');
+
+    await emailInput.fill(P1_DEMO_ACCOUNT.email);
     await page.getByTestId('login-password').fill(P1_DEMO_ACCOUNT.password);
     await page.getByTestId('login-button').click();
 
-    // After successful login the nav shows "Logged in as <name>".
-    await expect(page.getByText(/Logged in as/i)).toBeVisible({ timeout: 15_000 });
+    // Post-submit, the AUT 302s to `/`. Same interstitial can re-appear there;
+    // recovery target is `/` not `/login`.
+    const loggedInBanner = page.getByText(/Logged in as/i);
+    await waitForWithInterstitialRecovery(page, loggedInBanner, '/', '"Logged in as" banner');
 
     await page.context().storageState({ path: AUTH_STATE_FILE });
     console.log(`[auth.setup] storageState persisted → ${AUTH_STATE_FILE}`);
     });
-

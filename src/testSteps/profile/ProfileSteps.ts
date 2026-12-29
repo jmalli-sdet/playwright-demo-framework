@@ -28,7 +28,7 @@ export class ProfileSteps {
 
     async verifyLoggedInAs(expectedName: string): Promise<void> {
         await test.step(`Verify "Logged in as ${expectedName}"`, async () => {
-            await expect(this.loggedInBanner).toBeVisible({ timeout: 15_000 });
+            await expect(this.loggedInBanner).toBeVisible({ timeout: 60_000 });
             await expect(this.loggedInBanner).toContainText(expectedName);
         });
     }
@@ -71,7 +71,7 @@ export class ProfileSteps {
                 });
             }
 
-            await expect(banner).toBeVisible({ timeout: 10_000 });
+            await expect(banner).toBeVisible({ timeout: 60_000 });
             await expect(banner).toContainText(expectedName);
         });
     }
