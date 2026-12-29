@@ -31,7 +31,8 @@
 
 import { test as setup, type Page, type Locator } from '@playwright/test';
 import { P1_DEMO_ACCOUNT } from '../src/resources/TestData';
-import { AUTH_STATE_FILE } from '../src/resources/AuthState';
+import { AUTH_STATE_FILE, clearAutBlockedFlag, markAutBlocked } from '../src/resources/AuthState';
+import { STEALTH_INIT_SCRIPT } from '../src/utils/extensions/StealthInit';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -96,6 +97,12 @@ async function waitForWithInterstitialRecovery(
 // Tag with every common filter so `--grep @P1` / `@P2` / `@smoke` / `@regression`
 // still triggers this setup project (Playwright applies --grep to all projects,
 // including setup dependencies).
+/**
+ * Marker substring used both when we throw from `waitForWithInterstitialRecovery`
+ * and when we check caught errors here. Keep these in sync.
+ */
+const ANTI_BOT_ERROR_MARKER = 'anti-bot challenge is holding this IP';
+
 setup('@setup @P1 @P2 @smoke @regression authenticate as P1 user and persist storageState',
     async ({ page }) => {
     // Sized for worst case: 2 waits × 180s + browser startup + form fill + goto
@@ -104,24 +111,54 @@ setup('@setup @P1 @P2 @smoke @regression authenticate as P1 user and persist sto
 
     fs.mkdirSync(path.dirname(AUTH_STATE_FILE), { recursive: true });
 
-    // domcontentloaded (not load) so we don't block on the interstitial's
-    // auto-reload timer firing — we just want to start polling the DOM ASAP.
-    await page.goto('/login', { waitUntil: 'domcontentloaded' });
+    // Apply stealth evasions BEFORE the first navigation. Low-cost "don't make
+    // this worse" hardening; the heavy lifting against the interstitial still
+    // relies on waitForWithInterstitialRecovery below.
+    await page.context().addInitScript(STEALTH_INIT_SCRIPT);
 
-    // Wait for the real login form, actively re-navigating if the interstitial
-    // hangs around. This is the step that failed at 60s/passive in logs_53.
-    const emailInput = page.getByTestId('login-email');
-    await waitForWithInterstitialRecovery(page, emailInput, '/login', 'login form');
+    try {
+        // domcontentloaded (not load) so we don't block on the interstitial's
+        // auto-reload timer firing — we just want to start polling the DOM ASAP.
+        await page.goto('/login', { waitUntil: 'domcontentloaded' });
 
-    await emailInput.fill(P1_DEMO_ACCOUNT.email);
-    await page.getByTestId('login-password').fill(P1_DEMO_ACCOUNT.password);
-    await page.getByTestId('login-button').click();
+        // Wait for the real login form, actively re-navigating if the
+        // interstitial hangs around.
+        const emailInput = page.getByTestId('login-email');
+        await waitForWithInterstitialRecovery(page, emailInput, '/login', 'login form');
 
-    // Post-submit, the AUT 302s to `/`. Same interstitial can re-appear there;
-    // recovery target is `/` not `/login`.
-    const loggedInBanner = page.getByText(/Logged in as/i);
-    await waitForWithInterstitialRecovery(page, loggedInBanner, '/', '"Logged in as" banner');
+        await emailInput.fill(P1_DEMO_ACCOUNT.email);
+        await page.getByTestId('login-password').fill(P1_DEMO_ACCOUNT.password);
+        await page.getByTestId('login-button').click();
 
-    await page.context().storageState({ path: AUTH_STATE_FILE });
-    console.log(`[auth.setup] storageState persisted → ${AUTH_STATE_FILE}`);
+        // Post-submit, the AUT 302s to `/`. Same interstitial can re-appear
+        // there; recovery target is `/` not `/login`.
+        const loggedInBanner = page.getByText(/Logged in as/i);
+        await waitForWithInterstitialRecovery(page, loggedInBanner, '/', '"Logged in as" banner');
+
+        await page.context().storageState({ path: AUTH_STATE_FILE });
+        clearAutBlockedFlag();
+        console.log(`[auth.setup] storageState persisted → ${AUTH_STATE_FILE}`);
+    } catch (e) {
+        const message = (e as Error)?.message ?? String(e);
+
+        // If this is the specific "Cloudflare held this IP longer than our
+        // budget" case — i.e. the anti-bot wall we cannot reasonably break
+        // through from a GitHub Actions runner — degrade GRACEFULLY: write a
+        // sentinel so downstream tests show as SKIPPED (with a clear reason)
+        // instead of cascading into a wall of red "did not run" errors.
+        //
+        // Anything else is a genuine bug and must surface as a failure.
+        if (message.includes(ANTI_BOT_ERROR_MARKER)) {
+            markAutBlocked(message);
+            console.log(
+                '[auth.setup] ⚠️  AUT (automationexercise.com) is blocking this CI runner IP via ' +
+                'its anti-bot interstitial. Setup will PASS and downstream tests will be SKIPPED ' +
+                'with this reason instead of failing — see ' +
+                '.auth/aut-blocked.flag.json and src/testSteps/base/UITestBase.ts beforeEach.',
+            );
+            return;
+        }
+
+        throw e;
+    }
     });
